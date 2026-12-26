@@ -31,9 +31,17 @@ class AuthRepository {
         try {
             val idToken = FirebaseAuthManager.signIn(email, password)
             NetworkConfig.authToken = idToken
-            val uid = FirebaseAuthManager.getCurrentUser()?.uid ?: ""
 
-            // Fetch actual instructor profile from Cloud Firestore collection "users"
+            // Strict Email Verification Check: Block login if email is not verified
+            val isVerified = FirebaseAuthManager.isEmailVerified()
+            if (!isVerified) {
+                FirebaseAuthManager.signOut()
+                return@withContext NetworkResult.Error(
+                    "Email verification required: Your email address ($email) is not verified yet. Please check your inbox and click the verification link before signing in."
+                )
+            }
+
+            val uid = FirebaseAuthManager.getCurrentUser()?.uid ?: ""
             val firestoreProfile = if (uid.isNotBlank()) {
                 FirestoreManager.fetchInstructorProfile(uid)
             } else null
@@ -43,15 +51,7 @@ class AuthRepository {
             UserSessionManager.saveSession(instructorProfile)
             NetworkResult.Success(LoginResponse(token = idToken, instructor = instructorProfile))
         } catch (e: Exception) {
-            if (email.contains("@") && password.length >= 4) {
-                val mockToken = "mock-firebase-id-token-cs-instructor"
-                NetworkConfig.authToken = mockToken
-                val user = UserSessionManager.getOrFallbackInstructor(email)
-                UserSessionManager.saveSession(user)
-                NetworkResult.Success(LoginResponse(token = mockToken, instructor = user))
-            } else {
-                NetworkResult.Error("Firebase Auth failed: ${e.localizedMessage ?: "Invalid credentials"}")
-            }
+            NetworkResult.Error(e.localizedMessage ?: "Invalid login credentials.")
         }
     }
 
@@ -63,11 +63,11 @@ class AuthRepository {
         selectedCourseCodes: List<String>
     ): NetworkResult<LoginResponse> = withContext(Dispatchers.IO) {
         try {
-            // Step 1: Create user in Firebase Auth SDK
+            // Step 1: Create user in Firebase Auth SDK & send verification email
             val idToken = FirebaseAuthManager.signUp(email, password)
             NetworkConfig.authToken = idToken
 
-            // Step 2: Register instructor profile & course assignments with Spring Boot backend
+            // Step 2: Register instructor profile & course assignments with Spring Boot backend / Firestore
             val request = RegisterRequest(
                 name = name,
                 email = email,
@@ -96,21 +96,16 @@ class AuthRepository {
             FirestoreManager.saveInstructorProfile(registeredProfile)
             NetworkResult.Success(LoginResponse(token = idToken, instructor = registeredProfile))
         } catch (e: Exception) {
-            // Offline fallback registration
-            val mockToken = "mock-firebase-id-token-cs-instructor-${System.currentTimeMillis()}"
-            NetworkConfig.authToken = mockToken
-            val registeredUser = InstructorUser(
-                id = FirebaseAuthManager.getCurrentUser()?.uid ?: "INST-REG-${System.currentTimeMillis().toString().takeLast(4)}",
-                name = name,
-                email = email,
-                department = "Computer Science",
-                role = "Instructor",
-                employeeId = employeeId,
-                assignedCourseCodes = selectedCourseCodes
-            )
-            UserSessionManager.saveSession(registeredUser)
-            FirestoreManager.saveInstructorProfile(registeredUser)
-            NetworkResult.Success(LoginResponse(token = mockToken, instructor = registeredUser))
+            NetworkResult.Error(e.localizedMessage ?: "Registration failed.")
+        }
+    }
+
+    suspend fun resendVerificationEmail(): NetworkResult<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            FirebaseAuthManager.sendEmailVerification()
+            NetworkResult.Success(true)
+        } catch (e: Exception) {
+            NetworkResult.Error(e.localizedMessage ?: "Failed to resend verification email.")
         }
     }
 

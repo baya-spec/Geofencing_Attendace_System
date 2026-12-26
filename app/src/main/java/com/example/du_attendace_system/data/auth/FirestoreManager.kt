@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.du_attendace_system.data.datasource.CourseCatalogDataSource
 import com.example.du_attendace_system.data.model.Course
 import com.example.du_attendace_system.data.model.InstructorUser
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 
@@ -16,30 +17,25 @@ object FirestoreManager {
             val firestore = FirebaseFirestore.getInstance()
             val uid = FirebaseAuthManager.getCurrentUser()?.uid ?: profile.id
 
-            // 1. Save instructor user profile in "users" collection
-            val userMap = hashMapOf(
+            val userRef = firestore.collection("users").document(uid)
+            val existingProfile = userRef.get().await()
+            val userMap = hashMapOf<String, Any>(
                 "uid" to uid,
                 "name" to profile.name,
                 "email" to profile.email,
                 "employeeId" to profile.employeeId,
                 "department" to profile.department,
-                "role" to "INSTRUCTOR",
-                "assignedCourseCodes" to profile.assignedCourseCodes,
-                "createdAt" to System.currentTimeMillis()
+                "role" to "teacher",
+                "assignedCourseCodes" to profile.assignedCourseCodes
             )
-            firestore.collection("users").document(uid).set(userMap).await()
+            if (!existingProfile.exists()) userMap["createdAt"] = System.currentTimeMillis()
+            userRef.set(userMap, SetOptions.merge()).await()
 
-            // 2. Save instructor course selections in "instructor_courses" collection (Requirement 2)
-            val instructorCoursesMap = hashMapOf(
-                "instructorId" to uid,
-                "courseCodes" to profile.assignedCourseCodes,
-                "updatedAt" to System.currentTimeMillis()
-            )
-            firestore.collection("instructor_courses").document(uid).set(instructorCoursesMap).await()
-
-            Log.d(TAG, "Saved instructor_courses mapping for ID '$uid' with ${profile.assignedCourseCodes.size} selected courses to Cloud Firestore.")
+            // Courses are written to the shared "courses" collection when the teacher creates them.
+            // Do not write to "instructor_courses".
         } catch (e: Exception) {
-            Log.d(TAG, "Error saving instructor_courses to Firestore: ${e.localizedMessage}")
+            Log.e(TAG, "Error saving instructor profile to Firestore.", e)
+            throw e
         }
     }
 
@@ -48,11 +44,11 @@ object FirestoreManager {
             val firestore = FirebaseFirestore.getInstance()
             val doc = firestore.collection("users").document(uid).get().await()
             if (doc.exists()) {
-                val name = doc.getString("name") ?: "Ins. Instructor"
+                val name = doc.getString("fullName") ?: doc.getString("name") ?: "Ins. Instructor"
                 val email = doc.getString("email") ?: ""
                 val empId = doc.getString("employeeId") ?: "DU-CS-EMP"
                 val dept = doc.getString("department") ?: "Computer Science"
-                val role = doc.getString("role") ?: "Instructor"
+                val role = doc.getString("role") ?: "teacher"
                 @Suppress("UNCHECKED_CAST")
                 val assignedCodes = (doc.get("assignedCourseCodes") as? List<String>) ?: emptyList()
                 InstructorUser(
@@ -83,6 +79,31 @@ object FirestoreManager {
         return try {
             val firestore = FirebaseFirestore.getInstance()
 
+            // 0. Courses added during teacher sign-up live in the "courses" collection
+            val teacherCourses = firestore.collection("courses")
+                .whereEqualTo("teacherId", effectiveUid)
+                .get()
+                .await()
+            if (!teacherCourses.isEmpty) {
+                val list = teacherCourses.documents.map { d ->
+                    val code = d.getString("code") ?: ""
+                    Course(
+                        id = d.id,
+                        code = code,
+                        name = d.getString("title") ?: "Course $code",
+                        department = d.getString("department") ?: "Computer Science",
+                        enrolledStudentsCount = 0,
+                        buildingRoom = "",
+                        schedule = "",
+                        classYear = d.getString("academicYear") ?: "",
+                        semester = d.getString("semester") ?: ""
+                    )
+                }
+                Log.d(TAG, "Loaded ${list.size} courses from 'courses' for '$effectiveUid'")
+                return list
+            }
+
+            // 1. Fetch from "instructor_courses" collection
             // 1. Fetch from "instructor_courses" collection
             val doc = firestore.collection("instructor_courses").document(effectiveUid).get().await()
             @Suppress("UNCHECKED_CAST")

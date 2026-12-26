@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -30,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,9 +65,11 @@ fun LoginScreen(
     val uiState by viewModel.uiState.collectAsState()
     val focusManager = LocalFocusManager.current
     var isPasswordVisible by remember { mutableStateOf(false) }
+    var successNavigationSent by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.isLoggedIn) {
-        if (uiState.isLoggedIn) {
+        if (uiState.isLoggedIn && !successNavigationSent) {
+            successNavigationSent = true
             onLoginSuccess()
         }
     }
@@ -155,7 +159,21 @@ fun LoginScreen(
 
                         if (uiState.errorMessage != null) {
                             ErrorBanner(message = uiState.errorMessage!!)
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            if (uiState.errorMessage!!.contains("verify", ignoreCase = true) ||
+                                uiState.errorMessage!!.contains("verification", ignoreCase = true)) {
+                                OutlinedButton(
+                                    onClick = viewModel::resendVerificationEmail,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(Icons.Default.MarkEmailRead, contentDescription = null)
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text("Resend Verification Email Link")
+                                }
+                                Spacer(modifier = Modifier.height(16.dp))
+                            }
                         }
 
                         OutlinedTextField(
